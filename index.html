@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Správce · Ovládání herního telefonu</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.5 system-ui, sans-serif;
+      background: #171611;
+      color: #ede3d2;
+      --panel: #211d16;
+      --border: #554b39;
+      --muted: #c3b39b;
+      --accent: #ead09b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(ellipse at 50% 0, #241f16, #171611 40rem);
+    }
+
+    main {
+      width: min(100% - 2rem, 37rem);
+      margin: 0 auto;
+      padding: clamp(2rem, 8vh, 5rem) 0 2rem;
+    }
+
+    h1 {
+      margin: 0 0 .45rem;
+      font-size: clamp(2rem, 6vw, 2.8rem);
+      line-height: 1.1;
+    }
+
+    h2 { margin: 0 0 .45rem; font-size: 1.15rem; }
+    p { margin: 0; }
+
+    .instructions {
+      margin: 0 0 1.55rem;
+      color: var(--muted);
+      max-width: 35rem;
+    }
+
+    .instructions strong { color: #ede3d2; }
+
+    .panel {
+      margin: 0 0 .85rem;
+      padding: clamp(1rem, 4vw, 1.4rem);
+      border: 1px solid var(--border);
+      border-radius: .45rem;
+      background: var(--panel);
+    }
+
+    .emulator {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: .85rem;
+    }
+
+    .emulator h2 { margin: 0; }
+
+    .hint, footer { font-size: .9rem; color: var(--muted); }
+    label { display: block; margin: .95rem 0 .3rem; }
+    .entry { display: flex; flex-wrap: wrap; gap: .55rem; }
+
+    input, .button {
+      min-height: 2.95rem;
+      border-radius: .3rem;
+      font: inherit;
+      padding: .55rem .75rem;
+    }
+
+    input {
+      flex: 1 1 14rem;
+      min-width: 0;
+      border: 1px solid #665841;
+      background: #171611;
+      color: inherit;
+    }
+
+    input::placeholder { color: #a5957c; }
+    input[aria-invalid="true"] { border-color: #e6a184; }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid #8e7650;
+      background: #3a3020;
+      color: #f3e7d0;
+      text-decoration: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button.button {
+      border-color: #c9ab71;
+      background: #d3b479;
+      color: #211a10;
+    }
+
+    .button:hover { background: #4a3b25; }
+    button.button:hover { background: #ead09b; }
+    :focus-visible { outline: 2px solid #f0cb80; outline-offset: 3px; }
+
+    .error {
+      margin-top: .55rem;
+      font-size: .9rem;
+      color: #f0b29c;
+    }
+
+    .error:empty { display: none; }
+    footer { margin-top: 1.25rem; }
+    footer a { color: var(--accent); text-underline-offset: .17em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Správce</h1>
+    <p class="instructions">
+      Na ploše Herního telefonu podrž hodiny a zvol <strong>Zapnout panel v telefonu</strong>.
+      Po otevření panelu zadej kód z telefonu.
+    </p>
+
+    <section class="panel emulator" aria-labelledby="emulator-title">
+      <div>
+        <h2 id="emulator-title">Emulátor Androidu</h2>
+        <p class="hint">Na tomto počítači</p>
+      </div>
+      <a class="button" href="http://127.0.0.1:8766/">Otevřít panel emulátoru</a>
+    </section>
+
+    <section class="panel" aria-labelledby="phone-title">
+      <h2 id="phone-title">Fyzický telefon</h2>
+      <p class="hint" id="network-hint">Připoj telefon a počítač ke stejné Wi-Fi.</p>
+      <form id="connect" novalidate>
+        <label for="address">Adresa z telefonu</label>
+        <div class="entry">
+          <input id="address" type="text" inputmode="url" autocomplete="off"
+            autocapitalize="off" spellcheck="false" maxlength="24"
+            placeholder="192.168.1.25:8766" required
+            aria-describedby="network-hint address-error">
+          <button class="button" type="submit">Otevřít ovládání</button>
+        </div>
+        <p class="error" id="address-error" role="alert"></p>
+      </form>
+      <noscript><p class="hint">Pro zadání adresy zapni JavaScript.</p></noscript>
+    </section>
+
+    <footer><a href="http://127.0.0.1:8765/">Panel spuštěný na počítači</a></footer>
+  </main>
+  <script>
+    const form = document.querySelector('#connect');
+    const input = document.querySelector('#address');
+    const error = document.querySelector('#address-error');
+
+    function phoneAddress(value) {
+      const match = /^(\d{1,3}(?:\.\d{1,3}){3})(?::8766)?$/.exec(value.trim());
+      if (!match) return null;
+
+      const octets = match[1].split('.').map(Number);
+      if (octets.some(octet => octet > 255)) return null;
+
+      const [first, second] = octets;
+      const isLanAddress = first === 10 ||
+        (first === 172 && second >= 16 && second <= 31) ||
+        (first === 192 && second === 168) ||
+        (first === 169 && second === 254);
+      return isLanAddress ? 'http://' + octets.join('.') + ':8766/' : null;
+    }
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const url = phoneAddress(input.value);
+      if (!url) {
+        input.setAttribute('aria-invalid', 'true');
+        error.textContent = 'Zadej místní IP adresu, například 192.168.1.25:8766.';
+        input.focus();
+        return;
+      }
+      window.location.assign(url);
+    });
+
+    input.addEventListener('input', () => {
+      input.removeAttribute('aria-invalid');
+      error.textContent = '';
+    });
+  </script>
+</body>
+</html>
