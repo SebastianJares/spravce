@@ -16,6 +16,7 @@ const _callStates = {'idle', ..._activeCallStates, 'declined', 'ended'};
 const _actions = {
   ..._scenes,
   ..._messageStyleActions,
+  'messages_clear',
   ..._startCallActions,
   'call_end',
   'auto',
@@ -146,6 +147,7 @@ class _WallpaperPanel {
   bool _automatic = false;
   bool? _lightOn;
   bool? _messagesCursed;
+  bool _canClearMessages = false;
   String _callState = 'idle';
   int _nextId = 0;
   int? _pendingId;
@@ -216,6 +218,7 @@ class _WallpaperPanel {
           'automatic': _automatic,
           'lightOn': _lightOn,
           'messagesCursed': _messagesCursed,
+          'canClearMessages': _canClearMessages,
           'callState': _callState,
           'pendingId': _pendingId,
           'confirmedId': _confirmedId,
@@ -292,6 +295,7 @@ class _WallpaperPanel {
     _automatic = false;
     _lightOn = null;
     _messagesCursed = null;
+    _canClearMessages = false;
     _callState = 'idle';
     _finishPending('disconnected');
     _confirmedId = null;
@@ -315,6 +319,11 @@ class _WallpaperPanel {
       _receiveConversationEntry(message);
       return;
     }
+    if (message['type'] == 'conversation_reset') {
+      _conversation.clear();
+      _conversationRevision++;
+      return;
+    }
     if (data.length > 512 ||
         message['type'] != 'status' ||
         !_scenes.contains(message['scene']) ||
@@ -327,6 +336,7 @@ class _WallpaperPanel {
     _lightOn = lightOn is bool ? lightOn : null;
     final messagesCursed = message['messagesCursed'];
     _messagesCursed = messagesCursed is bool ? messagesCursed : null;
+    _canClearMessages = message['canClearMessages'] == true;
     final callState = message['callState'];
     _callState = callState is String && _callStates.contains(callState)
         ? callState
@@ -337,6 +347,7 @@ class _WallpaperPanel {
         'knock_playback' => 'knock_playback',
         'message_save' => 'message_save',
         'messages_style_save' => 'messages_style_save',
+        'messages_clear_save' => 'messages_clear_save',
         'call_busy' => 'call_busy',
         'call_track' => 'call_track',
         _ => null,
@@ -451,6 +462,12 @@ class _WallpaperPanel {
     if (_messageStyleActions.contains(action) && _messagesCursed == null) {
       await _json(response, HttpStatus.conflict, {
         'error': 'Telefon zatím nehlásí vzhled zpráv.',
+      });
+      return;
+    }
+    if (action == 'messages_clear' && !_canClearMessages) {
+      await _json(response, HttpStatus.conflict, {
+        'error': 'Připojený telefon zatím nepodporuje smazání konverzace.',
       });
       return;
     }
@@ -685,6 +702,8 @@ String _page({required bool onPhone}) =>
   #message-settings { margin: 0 0 14px; padding: 0 0 8px; border-bottom: 1px solid #554b39; }
   #message-settings summary { padding: 8px 0; min-height: 44px; cursor: pointer; }
   #message-style-status { margin-inline-start: .5rem; color: #d7c6a9; }
+  button[data-action="messages_clear"] { margin-top: 12px; border-color: #9c6257; color: #ffc0ae; background: #482b25; }
+  button[data-action="messages_clear"]:hover:not(:disabled) { background: #60372e; }
   #conversation-log { display: flex; flex-direction: column; min-height: 96px; max-height: min(41vh, 360px); overflow-y: auto; margin: 0 0 16px; padding: 10px; border: 1px solid #554b39; border-radius: 4px; background: #171611; }
   #conversation-log:focus-visible { outline: 2px solid #e7ca91; outline-offset: 3px; }
   #conversation-empty { margin: auto; color: #bfb19a; }
@@ -731,6 +750,7 @@ String _page({required bool onPhone}) =>
         <button type="button" data-action="messages_normal" aria-pressed="false" disabled>Běžné zprávy</button>
         <button type="button" data-action="messages_cursed" aria-pressed="false" disabled>Odhalení Správce</button>
       </div>
+      <button type="button" data-action="messages_clear" disabled>Smazat konverzaci</button>
     </details>
     <div id="conversation-log" role="log" aria-label="Konverzace s telefonem" tabindex="0">
       <p id="conversation-empty">Připoj telefon pro načtení konverzace.</p>
@@ -808,6 +828,7 @@ String _page({required bool onPhone}) =>
   let commandPending = false;
   let callActive = false;
   let messagesCursed = null;
+  let canClearMessages = false;
   let refreshing = false;
 
   function activateTab(target, focus = false) {
@@ -843,7 +864,8 @@ String _page({required bool onPhone}) =>
         continue;
       }
       const callUnavailable = startCallActions.has(action) && (callActive || !callTrack.value);
-      button.disabled = unavailable || callUnavailable || (action === 'call_end' && !callActive);
+      button.disabled = unavailable || callUnavailable || (action === 'call_end' && !callActive)
+        || (action === 'messages_clear' && !canClearMessages);
     }
     callTrack.disabled = callActive || busy || commandPending || sent !== undefined;
     sendMessage.disabled = unavailable || !message.value.trim();
@@ -855,16 +877,21 @@ String _page({required bool onPhone}) =>
 
   function finishCommand(error) {
     const isMessage = sent.action === 'message';
+    const isClear = sent.action === 'messages_clear';
     if (error === 'message_save') {
       result.textContent = 'Zprávu se v telefonu nepodařilo uložit. Můžeš ji odeslat znovu.';
     } else if (error === 'messages_style_save') {
       result.textContent = 'Vzhled zpráv se v telefonu nepodařilo změnit.';
+    } else if (error === 'messages_clear_save') {
+      result.textContent = 'Konverzaci se v telefonu nepodařilo smazat.';
     } else if (error === 'knock_playback') {
       result.textContent = 'Na telefonu se nepodařilo spustit zvuk.';
     } else if (error === 'call_busy') {
       result.textContent = 'Na telefonu už probíhá hovor.';
     } else if (error === 'call_track') {
       result.textContent = 'Telefon tuto zvukovou stopu nemá.';
+    } else if (error && isClear) {
+      result.textContent = 'Smazání se nepodařilo ověřit. Zkontroluj konverzaci v telefonu.';
     } else if (error) {
       result.textContent = isMessage
         ? 'Doručení se nepodařilo ověřit. Před opakováním zkontroluj Zprávy v telefonu.'
@@ -872,6 +899,8 @@ String _page({required bool onPhone}) =>
     } else if (isMessage) {
       result.textContent = 'Zpráva doručena do telefonu.';
       if (message.value === sent.draft) message.value = '';
+    } else if (isClear) {
+      result.textContent = 'Konverzace byla smazána. Zprávy jsou v běžném režimu.';
     } else if (messageStyleActions.has(sent.action)) {
       result.textContent = 'Telefon potvrdil změnu vzhledu zpráv.';
     } else if (sent.action === 'knock') {
@@ -949,6 +978,7 @@ String _page({required bool onPhone}) =>
       online = data.connected && data.scene != null;
       commandPending = data.pendingId != null;
       messagesCursed = online && typeof data.messagesCursed === 'boolean' ? data.messagesCursed : null;
+      canClearMessages = online && data.canClearMessages === true;
       const callState = data.callState ?? 'idle';
       callActive = callState === 'ringing_offer' || callState === 'ringing_accept_only' || callState === 'accepted';
       const light = data.lightOn == null ? '' : data.lightOn ? ' · světlo svítí' : ' · světlo zhasnuto';
@@ -964,7 +994,7 @@ String _page({required bool onPhone}) =>
       }
       for (const button of buttons) {
         const action = button.dataset.action;
-        if (action === 'knock' || action.startsWith('call_') || messageStyleActions.has(action)) continue;
+        if (action === 'knock' || action === 'messages_clear' || action.startsWith('call_') || messageStyleActions.has(action)) continue;
         const pressed = action === 'light_on' ? data.lightOn === true
           : action === 'light_off' ? data.lightOn === false
           : action === 'auto' ? data.automatic
@@ -995,6 +1025,11 @@ String _page({required bool onPhone}) =>
     if (messageStyleActions.has(action) && messagesCursed == null) return;
     const track = startCallActions.has(action) ? callTrack.value : undefined;
     if (track !== undefined && (!track || callActive)) return;
+    if (action === 'messages_clear') {
+      if (!canClearMessages || !window.confirm(
+        'Smazat všechny zprávy a odpovědi v telefonu i v panelu? Vzhled zpráv se vrátí do běžného režimu. Smazání nelze vrátit.'
+      )) return;
+    }
     busy = true;
     enableButtons();
     try {
@@ -1006,9 +1041,13 @@ String _page({required bool onPhone}) =>
       sent = response.ok ? {id: data.id, session: data.session, action, draft, deadline: Date.now() + 7000} : undefined;
       result.textContent = response.ok ? 'Čekám na potvrzení telefonu…' : data.error;
     } catch (error) {
-      result.textContent = action === 'message'
-        ? 'Doručení se nepodařilo ověřit. Před opakováním zkontroluj Zprávy v telefonu.'
-        : 'Povel se nepodařilo odeslat.';
+      if (action === 'messages_clear') {
+        result.textContent = 'Smazání se nepodařilo ověřit. Zkontroluj konverzaci v telefonu.';
+      } else {
+        result.textContent = action === 'message'
+          ? 'Doručení se nepodařilo ověřit. Před opakováním zkontroluj Zprávy v telefonu.'
+          : 'Povel se nepodařilo odeslat.';
+      }
     } finally {
       busy = false;
       enableButtons();
